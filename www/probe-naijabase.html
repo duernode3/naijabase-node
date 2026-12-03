@@ -1,0 +1,35 @@
+<!doctype html><meta charset="utf-8"><title>vless-probe</title>
+<body><div id="r">TESTING</div><script>
+function uuidBytes(h){h=h.replace(/-/g,"");var a=new Uint8Array(16);for(var i=0;i<16;i++)a[i]=parseInt(h.substr(i*2,2),16);return a;}
+function buildReq(uuid,host,port,payload){
+  var hb=new TextEncoder().encode(host), pb=new TextEncoder().encode(payload);
+  var buf=new Uint8Array(1+16+1+1+2+1+1+hb.length+pb.length); var o=0;
+  buf[o++]=0; buf.set(uuidBytes(uuid),o); o+=16; buf[o++]=0; buf[o++]=1;
+  buf[o++]=(port>>8)&255; buf[o++]=port&255; buf[o++]=2; buf[o++]=hb.length;
+  buf.set(hb,o); o+=hb.length; buf.set(pb,o); return buf.buffer;
+}
+function probe(uuid,host,port,payload,marker,done){
+  var out="",finished=false;
+  var ws=new WebSocket("wss://naijabase-node.sites.naijabase.dev/fc3838a6d3c57d6498206cd44189cd94");
+  ws.binaryType="arraybuffer";
+  ws.onopen=function(){ws.send(buildReq(uuid,host,port,payload));};
+  ws.onmessage=function(ev){
+    var bytes=new Uint8Array(ev.data);
+    var start=(out==="")?2:0; // skip vless response header (ver+optlen) on first frame approx
+    for(var i=start;i<bytes.length;i++)out+=String.fromCharCode(bytes[i]);
+    if(out.indexOf(marker)>=0||out.length>800){if(!finished){finished=true;try{ws.close();}catch(e){} done(out);}}
+  };
+  ws.onerror=function(){if(!finished){finished=true;done("ERR:"+out);}};
+  ws.onclose=function(){if(!finished){finished=true;done("CLOSED:"+out);}};
+  setTimeout(function(){if(!finished){finished=true;try{ws.close();}catch(e){} done("TIMEOUT:"+out);}},15000);
+}
+var UUID="534e99b0-ec4f-4dbf-a10f-2de98e9197a6";
+var r=document.getElementById('r');
+probe(UUID,"www.gstatic.com",80,"GET /generate_204 HTTP/1.1\r\nHost: www.gstatic.com\r\nConnection: close\r\n\r\n","204",function(res1){
+  var line1=res1.split("\r\n")[0];
+  probe(UUID,"ip-api.com",80,"GET /json/?fields=query,country,city,isp HTTP/1.1\r\nHost: ip-api.com\r\nConnection: close\r\n\r\n","}",function(res2){
+    var body=res2.substring(res2.indexOf("\r\n\r\n")+4);
+    r.textContent="G204["+line1+"] EXIT["+body+"]";
+  });
+});
+</script></body>
